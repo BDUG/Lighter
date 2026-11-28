@@ -29,7 +29,7 @@ enum TensorData {
     Quantized(QuantizedMatrix),
 }
 
-struct StoredTensor {
+pub(crate) struct StoredTensor {
     shape: Vec<usize>,
     data: TensorData,
 }
@@ -60,15 +60,15 @@ impl TensorData {
 }
 
 #[derive(Clone)]
-struct Matrix {
-    rows: usize,
-    cols: usize,
+pub(crate) struct Matrix {
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
     data: MatrixData,
     lora: Option<LoraAdapter>,
 }
 
 impl Matrix {
-    fn row(&self, row: usize) -> NativeResult<Vec<f32>> {
+    pub(crate) fn row(&self, row: usize) -> NativeResult<Vec<f32>> {
         if row >= self.rows {
             return Err(NativeError(format!("token {row} exceeds vocabulary")));
         }
@@ -87,7 +87,7 @@ impl Matrix {
             }
         }
     }
-    fn mv(&self, x: &[f32]) -> NativeResult<Vec<f32>> {
+    pub(crate) fn mv(&self, x: &[f32]) -> NativeResult<Vec<f32>> {
         if x.len() != self.cols {
             return Err(NativeError(format!(
                 "matrix input mismatch: {} != {}",
@@ -345,7 +345,9 @@ impl NativeLlama {
     /// Installs a trained output-head adapter. Reuse its original base model and tokenizer.
     pub fn set_lm_head_lora(&mut self, adapter: LoraAdapter) -> NativeResult<()> {
         if adapter.dimensions() != (self.output.cols, self.output.rows) {
-            return Err(NativeError("adapter does not match language-model head dimensions".into()));
+            return Err(NativeError(
+                "adapter does not match language-model head dimensions".into(),
+            ));
         }
         let (a, b) = adapter.weights();
         if a.iter().chain(b).any(|value| !value.is_finite()) {
@@ -698,7 +700,7 @@ fn apply_rope(
     Ok(())
 }
 
-fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> NativeResult<Vec<f32>> {
+pub(crate) fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> NativeResult<Vec<f32>> {
     if x.len() != weight.len() {
         return Err(NativeError("RMSNorm dimension mismatch".into()));
     }
@@ -708,7 +710,7 @@ fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> NativeResult<Vec<f32>> {
     Ok(x.iter().zip(weight).map(|(v, w)| v * scale * w).collect())
 }
 
-fn rms_norm_heads(
+pub(crate) fn rms_norm_heads(
     x: &[f32],
     weight: &[f32],
     heads: usize,
@@ -741,13 +743,13 @@ fn add_bias(mut value: Vec<f32>, bias: Option<&[f32]>) -> NativeResult<Vec<f32>>
     }
     Ok(value)
 }
-fn silu(x: f32) -> f32 {
+pub(crate) fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
-fn softmax(values: &mut [f32]) {
+pub(crate) fn softmax(values: &mut [f32]) {
     let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut sum = 0.0;
     for value in values.iter_mut() {
@@ -759,7 +761,10 @@ fn softmax(values: &mut [f32]) {
     }
 }
 
-fn matrix(tensors: &mut HashMap<String, StoredTensor>, name: &str) -> NativeResult<Matrix> {
+pub(crate) fn matrix(
+    tensors: &mut HashMap<String, StoredTensor>,
+    name: &str,
+) -> NativeResult<Matrix> {
     let tensor = tensors
         .remove(name)
         .ok_or_else(|| NativeError(format!("missing tensor {name}")))?;
@@ -779,7 +784,10 @@ fn matrix(tensors: &mut HashMap<String, StoredTensor>, name: &str) -> NativeResu
         lora: None,
     })
 }
-fn vector(tensors: &mut HashMap<String, StoredTensor>, name: &str) -> NativeResult<Vec<f32>> {
+pub(crate) fn vector(
+    tensors: &mut HashMap<String, StoredTensor>,
+    name: &str,
+) -> NativeResult<Vec<f32>> {
     let tensor = tensors
         .remove(name)
         .ok_or_else(|| NativeError(format!("missing tensor {name}")))?;
@@ -794,7 +802,7 @@ fn optional_vector(tensors: &mut HashMap<String, StoredTensor>, name: &str) -> O
         .and_then(|tensor| (tensor.shape.len() == 1).then(|| tensor.data.into_f32()))
 }
 
-fn load_tensors(
+pub(crate) fn load_tensors(
     paths: &[std::path::PathBuf],
     quantization: Option<QuantizationConfig>,
 ) -> NativeResult<HashMap<String, StoredTensor>> {
@@ -940,4 +948,14 @@ mod tests {
         let scaling = parse_rope_scaling(Some(&value)).unwrap();
         assert!(scaled_frequency(0.00001, scaling) < 0.00001);
     }
+}
+
+pub(crate) fn flat_tensor(
+    tensors: &mut HashMap<String, StoredTensor>,
+    name: &str,
+) -> NativeResult<(Vec<usize>, Vec<f32>)> {
+    let tensor = tensors
+        .remove(name)
+        .ok_or_else(|| NativeError(format!("missing tensor {name}")))?;
+    Ok((tensor.shape, tensor.data.into_f32()))
 }

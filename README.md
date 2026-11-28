@@ -158,6 +158,30 @@ and the `curl` requests in another. Stop the server with Ctrl-C.
    and use `curl -N` for incremental server-sent events. The token limit can truncate
    a reply. Qwen3's `/no_think` instruction requests a response without extended reasoning.
 
+### Serve LiquidAI LFM3 on CPU
+
+The native host also supports the LFM3 hybrid gated-convolution/attention text
+architecture. Pin the Hub revision to keep the configuration, tokenizer and
+safetensors from the same checkpoint:
+
+```bash
+RAYON_NUM_THREADS=4 cargo run --locked --release --no-default-features --features server --bin lighter-serve -- \
+  --model LiquidAI/LFM3-1.7B \
+  --revision 1da06bec6a819da10b54c67e5c90972b46d81871 \
+  --served-model-name lfm3 --bind 127.0.0.1:8000 \
+  --chat-template lfm3 --max-input-tokens 1024 --max-tokens 128
+```
+
+Use the readiness/model/chat requests above with `"model":"lfm3"`. The `lfm3`
+template adds its BOS and non-thinking assistant prefix. Only checkpoint data is
+loaded; Hub Python and Jinja templates are never executed. This is the portable
+CPU reference decoder: text only, no LFM3 quantized loading, vision/audio,
+tool-call template, GPU kernels or distributed serving. `--revision` applies to
+Hub IDs; a local snapshot directory must be supplied without that flag.
+
+See the [LFM3 validation and limits](docs/handbook.md#host-lfm3) for numerical
+fixtures and the observed real-checkpoint smoke test.
+
 ### Serve a compiled model via Arm NN
 
 This path requires a TensorFlow Lite causal model, its matching `tokenizer.json`,

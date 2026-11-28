@@ -1,3 +1,4 @@
+#![cfg(feature = "candle")]
 
 
 use std::collections::HashMap;

@@ -1,3 +1,4 @@
+#![cfg(feature = "candle")]
 
 #[allow(unused)]
 use candlelighter::prelude::*;

@@ -10,6 +10,10 @@ pub use contrastive_lm::{ContrastiveLm, CLM_V01_8B_MODEL_ID};
 #[cfg(feature = "native")]
 mod native_llama;
 #[cfg(feature = "native")]
+mod native_lfm3;
+#[cfg(feature = "native")]
+pub use native_lfm3::NativeLfm3;
+#[cfg(feature = "native")]
 pub use native_llama::NativeLlama;
 #[cfg(feature = "native")]
 mod native_selector;
