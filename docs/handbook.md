@@ -1219,8 +1219,10 @@ GPU kernels, tensor/pipeline parallelism, distributed serving, or throughput.
 ### Start a local snapshot
 
 The snapshot must contain `config.json`, `tokenizer.json`, and complete single-file
-or sharded safetensors weights supported by NativeLlama. Dense Llama, Mistral and
-Qwen-family layouts are supported; an arbitrary Hugging Face model cannot be hosted.
+or sharded safetensors weights supported by NativeLlama or NativeLfm3. Dense Llama,
+Mistral, Qwen-family and LFM3 hybrid layouts are supported; an arbitrary Hugging
+Face model cannot be hosted. `--revision <commit>` pins Hub downloads; local
+snapshot directories reject this Hub-only flag rather than silently ignoring it.
 
 ```bash
 cargo run --locked --release --bin lighter-serve \
@@ -1244,7 +1246,9 @@ cargo run --locked --release --bin lighter-serve \
 ```
 
 `chatml` formats system/user/assistant turns with `<|im_start|>` and `<|im_end|>`;
-`llama3` uses begin-of-text/header/end-of-turn tokens. There is no automatic
+`llama3` uses begin-of-text/header/end-of-turn tokens; `lfm3` adds
+`<|startoftext|>` and the explicit non-thinking assistant prefix
+`<|im_start|>assistant\n<think></think>`. There is no automatic
 `tokenizer_config.json` Jinja-template application. Models requiring a different
 format need preformatted `/v1/completions` prompts or a separate template
 implementation. Explicit beginning-of-sequence tokens are not inserted a second time when the
@@ -1483,9 +1487,8 @@ on the backend's `logits_batch`, rather than automatically becoming GPU batching
 ```bash
 cargo build --locked --no-default-features --features server --bin lighter-serve
 cargo test --locked --features server
-# Candle-free host checks (legacy Candle integration tests need default features):
-cargo test --locked --no-default-features --features server --lib
-cargo test --locked --no-default-features --features server --test test_model_host
+# Candle-free host checks (legacy integration tests are Candle-feature gated):
+cargo test --locked --no-default-features --features server -- --test-threads=1
 ```
 
 Tests cover overlapping decode batches, buffered/SSE responses, stop-prefix and
@@ -1497,7 +1500,45 @@ Int4 model loaders are also tested through the HTTP router. The CLI was also exe
 completions, chat, incremental streaming and final usage. A tokenizer regression
 check verifies that an explicit template BOS is not duplicated. Synthetic fixture
 weights validate integration, not language quality or production throughput.
-Large downloaded model and GPU-serving benchmarks were not run.
+GPU-serving benchmarks were not run. The separate LFM3 smoke below uses actual
+downloaded checkpoint weights, not the tiny fixture.
+
+<a id="host-lfm3"></a>
+
+### LFM3 native decoder and validation
+
+`NativeLfm3::load(&artifacts)` implements gated causal depthwise convolution,
+gated grouped-query attention with Q/K RMSNorm, default per-layer full/partial
+zero-tail RoPE, sliding/full attention, SwiGLU and sandwich normalization. It
+validates required tensor shapes and rejects leftover tensors and unsupported
+RoPE or convolution-bias configurations. Sequence caches are independent;
+shortened/changed prefixes reset state and `remove_sequence` releases it.
+
+The supported text architecture follows the pinned
+[LFM3 configuration](https://huggingface.co/LiquidAI/LFM3-1.7B/blob/1da06bec6a819da10b54c67e5c90972b46d81871/config.json)
+and its model implementation. No remote Python is executed. LFM3 quantized
+loading is explicitly rejected; this is a portable CPU reference implementation,
+not a full Transformers runtime or GPU inference engine. The `lfm3` chat template
+supports system/user/assistant text and disables thinking; tool-call and
+multimodal formatting are not implemented.
+
+`tests/native_lfm3.rs` compares logits against an independent NumPy full-prefix
+oracle, including convolution, full/sliding attention, partial RoPE, incremental
+and repeated calls, changed prefixes and separate sequence IDs, at maximum
+absolute error below `2e-5`. Malformed architecture/dimensions fail closed.
+The tiny F32 safetensors fixture is generated locally; it is not a redistributed
+pretrained model. To regenerate it, install development-only NumPy/safetensors
+and run `python3 tools/generate_lfm3_fixture.py`. Rust tests use checked-in data
+and have no Python dependency.
+
+A real smoke test loaded `LiquidAI/LFM3-1.7B` at the revision above on Linux x64,
+Intel Core Ultra 9 185H, using the release CPU host with `RAYON_NUM_THREADS=4`.
+At eight output tokens, “Say hello.” returned “Hello! How can I help you today”
+(length-limited, 6.401 s); “What is two plus two? Answer briefly.” returned
+“Two plus two is **4**.” (stop, 8.983 s). These are two smoke requests, not a
+quality benchmark, context-length qualification or throughput guarantee. Follow
+the [README command](../README.md#serve-liquidai-lfm3-on-cpu) to reproduce hosting;
+your first start downloads about 3.4 GB of weights and needs additional memory.
 
 <a id="host-graph-to-text-extension"></a>
 

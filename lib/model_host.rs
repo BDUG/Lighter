@@ -38,6 +38,8 @@ type SseItem = Result<Event, Infallible>;
 pub enum ChatTemplate {
     ChatMl,
     Llama3,
+    /// LFM3 text chat with its BOS and explicit non-thinking assistant prefix.
+    Lfm3,
 }
 
 #[derive(Clone)]
@@ -532,13 +534,15 @@ fn prepare(
 }
 fn render_chat(messages: Vec<Message>, template: Option<ChatTemplate>) -> Result<String, ApiError> {
     let template = template.ok_or_else(|| {
-        ApiError::bad("chat requires an explicit --chat-template chatml or llama3")
+        ApiError::bad("chat requires an explicit --chat-template chatml, llama3 or lfm3")
     })?;
     if messages.is_empty() {
         return Err(ApiError::bad("messages must be nonempty"));
     }
     let mut prompt = if matches!(template, ChatTemplate::Llama3) {
         "<|begin_of_text|>".to_owned()
+    } else if matches!(template, ChatTemplate::Lfm3) {
+        "<|startoftext|>".to_owned()
     } else {
         String::new()
     };
@@ -549,7 +553,7 @@ fn render_chat(messages: Vec<Message>, template: Option<ChatTemplate>) -> Result
             ));
         }
         match template {
-            ChatTemplate::ChatMl => prompt.push_str(&format!(
+            ChatTemplate::ChatMl | ChatTemplate::Lfm3 => prompt.push_str(&format!(
                 "<|im_start|>{}\n{}<|im_end|>\n",
                 message.role, message.content
             )),
@@ -562,6 +566,7 @@ fn render_chat(messages: Vec<Message>, template: Option<ChatTemplate>) -> Result
     prompt.push_str(match template {
         ChatTemplate::ChatMl => "<|im_start|>assistant\n",
         ChatTemplate::Llama3 => "<|start_header_id|>assistant<|end_header_id|>\n\n",
+        ChatTemplate::Lfm3 => "<|im_start|>assistant\n<think></think>",
     });
     Ok(prompt)
 }
@@ -1197,6 +1202,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(prompt, "<|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\nhello<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n");
+    }
+    #[test]
+    fn lfm3_text_template_keeps_bos_and_non_thinking_generation_prefix() {
+        let prompt = render_chat(
+            vec![Message {
+                role: "user".into(),
+                content: "hello".into(),
+            }],
+            Some(ChatTemplate::Lfm3),
+        )
+        .unwrap();
+        assert_eq!(prompt,"<|startoftext|><|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n<think></think>");
     }
     #[tokio::test]
     async fn disabled_chat_and_multimodal_content_are_rejected() {
